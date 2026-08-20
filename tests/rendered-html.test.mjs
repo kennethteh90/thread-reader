@@ -18,32 +18,91 @@ test("server-renders the finished Thread Reader", async () => {
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /Thread Reader/);
-  assert.match(html, /Read the post/);
-  assert.match(html, /Skip the detour/);
-  assert.match(html, /Official embed/);
+  assert.match(html, /Read the thread/);
+  assert.match(html, /Skip the app/);
+  assert.match(html, /Author continuations/);
+  assert.doesNotMatch(html, /Official embed/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 });
 
-test("accepts descriptive Threads share URLs and uses the canonical post path", async () => {
+test("loads and filters an author's continuation chain from a descriptive share URL", async () => {
   const sharedUrl =
     "https://www.threads.com/@githubprojects/post/DcI067um2pb/developers-have-starred-these-open-source-projects-more-than-times-from/?hpir=1&http_ref=tracking";
-  let embedRequest;
+  const upstreamRequests = [];
   const originalFetch = globalThis.fetch;
 
-  globalThis.fetch = async (request) => {
-    embedRequest = new URL(String(request));
-    return Response.json({ html: "<blockquote>Public post</blockquote><script>load()</script>" });
+  globalThis.fetch = async (request, init) => {
+    const url = new URL(String(request));
+    upstreamRequests.push({ url, init });
+
+    if (url.hostname === "www.threads.com" && url.pathname !== "/graphql/query") {
+      return new Response(
+        '<html>["LSD",[],{"token":"lsd-token"}] "_js_ig_did":{"value":"device-id"}</html>',
+        { headers: { "set-cookie": "csrftoken=csrf-token; Path=/; Secure" } },
+      );
+    }
+
+    return Response.json({
+      data: {
+        data: {
+          edges: [
+            {
+              node: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: "root-id",
+                      code: "DcI067um2pb",
+                      caption: { text: "Root post" },
+                      taken_at: 1700000000,
+                      user: { username: "githubprojects", full_name: "Github Projects" },
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              node: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: "reply-id",
+                      code: "reply-code",
+                      caption: { text: "Author continuation" },
+                      user: { username: "githubprojects", full_name: "Github Projects" },
+                    },
+                  },
+                  {
+                    post: {
+                      pk: "unrelated-id",
+                      code: "unrelated-code",
+                      caption: { text: "Someone else's reply" },
+                      user: { username: "someoneelse", full_name: "Someone Else" },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
   };
 
   try {
-    const response = await render(`/api/oembed?url=${encodeURIComponent(sharedUrl)}`);
+    const response = await render(`/api/thread?url=${encodeURIComponent(sharedUrl)}`);
     assert.equal(response.status, 200);
     const payload = await response.json();
     const canonicalUrl = "https://www.threads.com/@githubprojects/post/DcI067um2pb";
 
     assert.equal(payload.sourceUrl, canonicalUrl);
-    assert.equal(embedRequest.searchParams.get("url"), canonicalUrl);
-    assert.equal(payload.html, "<blockquote>Public post</blockquote>");
+    assert.equal(upstreamRequests[0].url.toString(), canonicalUrl);
+    assert.equal(upstreamRequests[1].url.toString(), "https://www.threads.com/graphql/query");
+    assert.deepEqual(payload.posts.map((post) => post.text), ["Root post", "Author continuation"]);
+
+    const body = new URLSearchParams(upstreamRequests[1].init.body);
+    assert.equal(body.get("fb_api_req_friendly_name"), "BarcelonaPostPageDirectQuery");
+    assert.equal(JSON.parse(body.get("variables")).postID, "3965652220180654683");
   } finally {
     globalThis.fetch = originalFetch;
   }

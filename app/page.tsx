@@ -14,10 +14,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: "Thread Reader — Read the post, skip the detour",
     description:
-      "Paste a public Threads link and read the post in a focused, app-free view.",
+      "Paste a public Threads link and read the author's full continuation chain in an app-free view.",
     openGraph: {
       title: "Thread Reader",
-      description: "Read the post. Skip the detour.",
+      description: "Read the full author thread. Skip the app popup.",
       type: "website",
       ...(origin ? { url: origin } : {}),
       ...(socialImage
@@ -27,7 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
     twitter: {
       card: "summary_large_image",
       title: "Thread Reader",
-      description: "Read the post. Skip the detour.",
+      description: "Read the full author thread. Skip the app popup.",
       ...(socialImage ? { images: [socialImage] } : {}),
     },
   };

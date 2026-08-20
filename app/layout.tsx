@@ -14,10 +14,12 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Thread Reader",
-  description: "A focused reader for public Threads posts.",
+  description: "Read public Threads posts and the author's continuation replies without the app popup.",
+  manifest: "/manifest.webmanifest",
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
+    apple: "/icon-192.png",
   },
 };
 

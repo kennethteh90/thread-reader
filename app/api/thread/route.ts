@@ -1,0 +1,326 @@
+import { NextRequest, NextResponse } from "next/server";
+
+const ALLOWED_HOSTS = new Set([
+  "threads.com",
+  "www.threads.com",
+  "threads.net",
+  "www.threads.net",
+]);
+
+const USERNAME = /^@[A-Za-z0-9._]+$/;
+const SHORTCODE = /^[A-Za-z0-9_-]+$/;
+const SHORTCODE_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const GRAPHQL_DOCUMENT_ID = "27583397417998841";
+const THREADS_APP_ID = "238260118697367";
+const DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+  "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+const RELAY_FLAGS = [
+  "BarcelonaHasPermalinkIndentation",
+  "BarcelonaIsLoggedIn",
+  "BarcelonaShouldShowFediverseM1Features",
+  "BarcelonaHasPodcastV2Consumption",
+  "BarcelonaHasPodcastV2Production",
+  "BarcelonaHasCommunityPermalinkPivots",
+  "BarcelonaHasDearAlgoConsumption",
+  "BarcelonaHasEventBadge",
+  "BarcelonaGenAIRepliesEnabled",
+  "BarcelonaIsSearchDiscoveryEnabled",
+  "BarcelonaHasCommunities",
+  "BarcelonaHasGameScoreShare",
+  "BarcelonaHasPublicViewCountCard",
+  "BarcelonaHasCommunityEmojiUpdateCard",
+  "BarcelonaHasCommunityEntityCard",
+  "BarcelonaHasScorecardCommunity",
+  "BarcelonaHasSportTeamAllegianceCard",
+  "BarcelonaHasMusic",
+  "BarcelonaHasNewspaperLinkStyle",
+  "BarcelonaHasMessaging",
+  "BarcelonaHasPodcastTranscriptConsumption",
+  "BarcelonaShouldFulfillLightboxQuery",
+  "BarcelonaHasViewerReplied",
+  "BarcelonaHasPrivateRepliesDeprecation",
+  "BarcelonaHasGhostPostEmojiActivation",
+  "BarcelonaOptionalCookiesEnabled",
+  "BarcelonaHasDearAlgoWebProduction",
+  "BarcelonaHasWebFavicons",
+  "BarcelonaIsCrawler",
+  "BarcelonaHasCommunityTopContributors",
+  "BarcelonaCanSeeSponsoredContent",
+  "BarcelonaShouldShowFediverseM075Features",
+  "BarcelonaIsInternalUser",
+  "BarcelonaHasPostAuthorNotifControls",
+  "BarcelonaHasInsightsV2",
+  "BarcelonaHasCommunityNoteWriteEntrypoint",
+] as const;
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null;
+}
+
+function text(value: unknown, maxLength = 10_000) {
+  return typeof value === "string" ? value.slice(0, maxLength) : "";
+}
+
+function number(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function safeUrl(value: unknown) {
+  if (typeof value !== "string" || value.length > 8_000) return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function canonicalPostPath(pathname: string) {
+  const parts = pathname.split("/").filter(Boolean);
+
+  if (
+    parts.length >= 3 &&
+    USERNAME.test(parts[0]) &&
+    parts[1] === "post" &&
+    SHORTCODE.test(parts[2])
+  ) {
+    return { path: `/${parts[0]}/post/${parts[2]}`, shortcode: parts[2] };
+  }
+
+  if (parts.length >= 2 && parts[0] === "t" && SHORTCODE.test(parts[1])) {
+    return { path: `/t/${parts[1]}`, shortcode: parts[1] };
+  }
+
+  return null;
+}
+
+function normalizeThreadsUrl(value: string | null) {
+  if (!value) throw new Error("Paste a Threads post link to continue.");
+
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error("That does not look like a complete Threads link.");
+  }
+
+  const post = canonicalPostPath(url.pathname);
+  if (!ALLOWED_HOSTS.has(url.hostname.toLowerCase()) || !post) {
+    throw new Error("Please use a public Threads post link, not a profile or feed link.");
+  }
+
+  url.protocol = "https:";
+  url.hostname = "www.threads.com";
+  url.port = "";
+  url.pathname = post.path;
+  url.search = "";
+  url.hash = "";
+  return { sourceUrl: url.toString(), shortcode: post.shortcode };
+}
+
+function decodeShortcode(shortcode: string) {
+  let value = 0n;
+  for (const character of shortcode) {
+    const digit = SHORTCODE_ALPHABET.indexOf(character);
+    if (digit < 0) throw new Error("Invalid post ID");
+    value = value * 64n + BigInt(digit);
+  }
+  return value.toString();
+}
+
+function extractCookie(headers: Headers, name: string) {
+  const getSetCookie = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
+  const combined = getSetCookie ? getSetCookie.call(headers).join(",") : headers.get("set-cookie") ?? "";
+  return combined.match(new RegExp(`(?:^|[,;]\\s*)${name}=([^;,\\s]+)`))?.[1] ?? "";
+}
+
+function relayVariables(postID: string) {
+  const variables: Record<string, string | number | boolean> = { postID, first: 50 };
+  for (const flag of RELAY_FLAGS) {
+    variables[`__relay_internal__pv__${flag}relayprovider`] = false;
+  }
+  return variables;
+}
+
+function firstCandidate(value: unknown) {
+  if (!isRecord(value) || !Array.isArray(value.candidates)) return null;
+  const candidates = value.candidates
+    .filter(isRecord)
+    .map((candidate) => ({
+      url: safeUrl(candidate.url),
+      width: number(candidate.width),
+      height: number(candidate.height),
+    }))
+    .filter((candidate) => candidate.url)
+    .sort((a, b) => b.width - a.width);
+  return candidates[0] ?? null;
+}
+
+function normalizePost(raw: UnknownRecord) {
+  const user = isRecord(raw.user) ? raw.user : {};
+  const caption = isRecord(raw.caption) ? raw.caption : {};
+  const appInfo = isRecord(raw.text_post_app_info) ? raw.text_post_app_info : {};
+  const preview = isRecord(appInfo.link_preview_attachment)
+    ? appInfo.link_preview_attachment
+    : null;
+  const directImage = firstCandidate(raw.image_versions2);
+  const carousel = Array.isArray(raw.carousel_media) ? raw.carousel_media.filter(isRecord) : [];
+  const images = [
+    ...(directImage ? [directImage] : []),
+    ...carousel.map((item) => firstCandidate(item.image_versions2)).filter(Boolean),
+  ].slice(0, 10);
+  const videoVersions = Array.isArray(raw.video_versions)
+    ? raw.video_versions.filter(isRecord)
+    : [];
+  const video = videoVersions.map((item) => safeUrl(item.url)).find(Boolean) ?? "";
+  const code = text(raw.code, 100);
+
+  return {
+    id: text(raw.pk, 100) || code,
+    code,
+    url: code ? `https://www.threads.com/@${text(user.username, 100)}/post/${code}` : "",
+    text: text(caption.text),
+    author: {
+      username: text(user.username, 100),
+      name: text(user.full_name, 200),
+      avatarUrl: safeUrl(user.profile_pic_url),
+    },
+    publishedAt: number(raw.taken_at) || null,
+    likeCount: number(raw.like_count),
+    images,
+    video: video ? { url: video, posterUrl: images[0]?.url ?? "" } : null,
+    link: preview
+      ? {
+          url: safeUrl(preview.url),
+          displayUrl: text(preview.display_url, 300),
+          title: text(preview.title, 1_000),
+          description: text(preview.description, 2_000),
+          imageUrl: safeUrl(preview.image_url),
+          faviconUrl: safeUrl(preview.favicon_url),
+        }
+      : null,
+  };
+}
+
+function collectPosts(payload: unknown, shortcode: string) {
+  if (!isRecord(payload) || !isRecord(payload.data) || !isRecord(payload.data.data)) return [];
+  const edges = payload.data.data.edges;
+  if (!Array.isArray(edges)) return [];
+
+  const rawPosts: UnknownRecord[] = [];
+  for (const edge of edges.filter(isRecord)) {
+    const node = isRecord(edge.node) ? edge.node : {};
+    if (!Array.isArray(node.thread_items)) continue;
+    for (const item of node.thread_items.filter(isRecord)) {
+      if (isRecord(item.post)) rawPosts.push(item.post);
+    }
+  }
+
+  const unique = Array.from(
+    new Map(rawPosts.map((post) => [text(post.pk, 100) || text(post.code, 100), post])).values(),
+  );
+  const root = unique.find((post) => text(post.code, 100) === shortcode) ?? unique[0];
+  if (!root || !isRecord(root.user)) return [];
+  const author = text(root.user.username, 100).toLowerCase();
+  if (!author) return [];
+
+  return unique
+    .filter((post) => isRecord(post.user) && text(post.user.username, 100).toLowerCase() === author)
+    .map(normalizePost)
+    .filter((post) => post.id && post.text);
+}
+
+export async function GET(request: NextRequest) {
+  let sourceUrl: string;
+  let shortcode: string;
+
+  try {
+    ({ sourceUrl, shortcode } = normalizeThreadsUrl(request.nextUrl.searchParams.get("url")));
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Invalid Threads link." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const pageResponse = await fetch(sourceUrl, {
+      headers: { Accept: "text/html", "User-Agent": DESKTOP_USER_AGENT },
+      redirect: "follow",
+      cache: "no-store",
+    });
+
+    if (!pageResponse.ok) {
+      return NextResponse.json(
+        { error: "This thread may be private, deleted, restricted, or temporarily unavailable." },
+        { status: pageResponse.status === 404 ? 404 : 502 },
+      );
+    }
+
+    const csrf = extractCookie(pageResponse.headers, "csrftoken");
+    const html = await pageResponse.text();
+    const lsd = html.match(/\["LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? "";
+    const igDid = html.match(/"(?:_js_)?ig_did":\{"value":"([^"]+)"/)?.[1] ?? "";
+    if (!csrf || !lsd || !igDid) {
+      throw new Error(
+        `Missing anonymous Threads session (cookie: ${Boolean(csrf)}, lsd: ${Boolean(lsd)}, device: ${Boolean(igDid)})`,
+      );
+    }
+
+    const form = new URLSearchParams({
+      lsd,
+      fb_api_caller_class: "RelayModern",
+      fb_api_req_friendly_name: "BarcelonaPostPageDirectQuery",
+      variables: JSON.stringify(relayVariables(decodeShortcode(shortcode))),
+      doc_id: GRAPHQL_DOCUMENT_ID,
+    });
+    const graphqlResponse = await fetch("https://www.threads.com/graphql/query", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `csrftoken=${csrf}; ig_did=${igDid}`,
+        Origin: "https://www.threads.com",
+        Referer: sourceUrl,
+        "User-Agent": DESKTOP_USER_AGENT,
+        "X-ASBD-ID": "129477",
+        "X-CSRFToken": csrf,
+        "X-FB-LSD": lsd,
+        "X-IG-App-ID": THREADS_APP_ID,
+      },
+      body: form,
+      cache: "no-store",
+    });
+
+    if (!graphqlResponse.ok) throw new Error("Threads conversation request failed");
+    const payload = await graphqlResponse.json();
+    const posts = collectPosts(payload, shortcode);
+    if (!posts.length) {
+      return NextResponse.json(
+        { error: "No public posts were found in this thread." },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json(
+      { sourceUrl, posts },
+      { headers: { "Cache-Control": "public, max-age=60, s-maxage=300" } },
+    );
+  } catch (error) {
+    console.error("Thread reader request failed", error);
+    return NextResponse.json(
+      {
+        error: "Threads changed or did not respond. Please try this link again in a moment.",
+        ...(process.env.NODE_ENV === "development" && {
+          detail: error instanceof Error ? error.message : "Unknown error",
+        }),
+      },
+      { status: 502 },
+    );
+  }
+}
