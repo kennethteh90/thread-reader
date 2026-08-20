@@ -7,7 +7,29 @@ const ALLOWED_HOSTS = new Set([
   "www.threads.net",
 ]);
 
-const POST_PATH = /^\/(?:@[A-Za-z0-9._]+\/post|t)\/[A-Za-z0-9_-]+\/?$/;
+const USERNAME = /^@[A-Za-z0-9._]+$/;
+const POST_ID = /^[A-Za-z0-9_-]+$/;
+
+function canonicalPostPath(pathname: string) {
+  const parts = pathname.split("/").filter(Boolean);
+
+  // Threads share links sometimes append an SEO description after the post ID.
+  // Keep only the stable portion that the public embed endpoint expects.
+  if (
+    parts.length >= 3 &&
+    USERNAME.test(parts[0]) &&
+    parts[1] === "post" &&
+    POST_ID.test(parts[2])
+  ) {
+    return `/${parts[0]}/post/${parts[2]}`;
+  }
+
+  if (parts.length >= 2 && parts[0] === "t" && POST_ID.test(parts[1])) {
+    return `/t/${parts[1]}`;
+  }
+
+  return null;
+}
 
 function normalizeThreadsUrl(value: string | null) {
   if (!value) throw new Error("Paste a Threads post link to continue.");
@@ -19,13 +41,15 @@ function normalizeThreadsUrl(value: string | null) {
     throw new Error("That does not look like a complete Threads link.");
   }
 
-  if (!ALLOWED_HOSTS.has(url.hostname.toLowerCase()) || !POST_PATH.test(url.pathname)) {
+  const canonicalPath = canonicalPostPath(url.pathname);
+  if (!ALLOWED_HOSTS.has(url.hostname.toLowerCase()) || !canonicalPath) {
     throw new Error("Please use a public Threads post link, not a profile or feed link.");
   }
 
   url.protocol = "https:";
   url.hostname = "www.threads.com";
   url.port = "";
+  url.pathname = canonicalPath;
   url.search = "";
   url.hash = "";
   return url.toString();
