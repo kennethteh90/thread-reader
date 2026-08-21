@@ -31,6 +31,21 @@
       "purpose": "maskable"
     }
   ],
+  "screenshots": [
+    {
+      "src": "/screenshot-wide.jpg",
+      "sizes": "1280x720",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Thread Reader displaying a complete author thread on desktop"
+    },
+    {
+      "src": "/screenshot-mobile.jpg",
+      "sizes": "390x844",
+      "type": "image/jpeg",
+      "label": "Thread Reader displaying author continuations on mobile"
+    }
+  ],
   "share_target": {
     "action": "/",
     "method": "GET",

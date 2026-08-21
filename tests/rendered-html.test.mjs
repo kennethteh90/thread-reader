@@ -42,6 +42,18 @@ test("publishes an installable manifest with an Android share target", async () 
   assert.equal(manifest.icons.some((icon) => icon.sizes === "192x192"), true);
   assert.equal(manifest.icons.some((icon) => icon.sizes === "512x512"), true);
   assert.equal(manifest.icons.some((icon) => icon.purpose === "maskable"), true);
+  assert.equal(
+    manifest.screenshots.some(
+      (screenshot) => screenshot.sizes === "1280x720" && screenshot.form_factor === "wide",
+    ),
+    true,
+  );
+  assert.equal(
+    manifest.screenshots.some(
+      (screenshot) => screenshot.sizes === "390x844" && screenshot.form_factor === undefined,
+    ),
+    true,
+  );
   assert.deepEqual(manifest.share_target, {
     action: "/",
     method: "GET",
