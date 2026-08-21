@@ -28,16 +28,18 @@ type ThreadPost = {
 
 type ThreadPayload = { sourceUrl: string; posts: ThreadPost[] };
 
-const THREADS_URL_PATTERN = /https?:\/\/(?:www\.)?threads\.(?:com|net)\/[^\s<]+/i;
+const READABLE_URL_PATTERN =
+  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<]+/i;
 const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
 
-function findThreadsUrl(value: string) {
-  const match = value.trim().match(THREADS_URL_PATTERN);
+function findReadableUrl(value: string) {
+  const match = value.trim().match(READABLE_URL_PATTERN);
   return (match?.[0] ?? value.trim()).replace(/[),.;!?]+$/, "");
 }
 
 function friendlyError(message?: string) {
   if (message?.includes("private") || message?.includes("public posts")) return message;
+  if (message?.includes("Google")) return message;
   if (message?.includes("Threads changed")) return message;
   return "That thread could not be loaded. Check that it is public and try again.";
 }
@@ -151,7 +153,7 @@ export function ThreadReader() {
   const initialLoad = useRef(false);
 
   async function loadThread(rawValue: string) {
-    const url = findThreadsUrl(rawValue);
+    const url = findReadableUrl(rawValue);
 
     setInput(url);
     setPhase("loading");
@@ -206,7 +208,7 @@ export function ThreadReader() {
   async function pasteFromClipboard() {
     try {
       const clipboardText = await navigator.clipboard.readText();
-      const url = findThreadsUrl(clipboardText);
+      const url = findReadableUrl(clipboardText);
       setInput(url);
       if (url) void loadThread(url);
     } catch {

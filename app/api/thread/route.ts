@@ -6,6 +6,8 @@ const ALLOWED_HOSTS = new Set([
   "threads.net",
   "www.threads.net",
 ]);
+const THREADS_OR_GOOGLE_SHARE_URL =
+  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<]+/i;
 
 const USERNAME = /^@[A-Za-z0-9._]+$/;
 const SHORTCODE = /^[A-Za-z0-9_-]+$/;
@@ -99,8 +101,14 @@ function canonicalPostPath(pathname: string) {
   return null;
 }
 
-function normalizeThreadsUrl(value: string | null) {
+function extractSharedUrl(value: string | null) {
   if (!value) throw new Error("Paste a Threads post link to continue.");
+  const match = value.trim().match(THREADS_OR_GOOGLE_SHARE_URL);
+  if (!match) throw new Error("That does not contain a Threads or Google shared link.");
+  return match[0].replace(/[),.;!?]+$/, "");
+}
+
+function normalizeThreadsUrl(value: string) {
 
   let url: URL;
   try {
@@ -121,6 +129,36 @@ function normalizeThreadsUrl(value: string | null) {
   url.search = "";
   url.hash = "";
   return { sourceUrl: url.toString(), shortcode: post.shortcode };
+}
+
+async function resolveSharedUrl(value: string | null) {
+  const extracted = extractSharedUrl(value);
+  const initialUrl = new URL(extracted);
+  if (initialUrl.hostname.toLowerCase() !== "share.google") {
+    return normalizeThreadsUrl(extracted);
+  }
+
+  let currentUrl = initialUrl;
+  for (let redirectCount = 0; redirectCount < 3; redirectCount += 1) {
+    const response = await fetch(currentUrl, {
+      headers: { Accept: "text/html", "User-Agent": DESKTOP_USER_AGENT },
+      redirect: "manual",
+      cache: "no-store",
+    });
+    const location = response.headers.get("location");
+    if (!location || response.status < 300 || response.status >= 400) break;
+
+    const nextUrl = new URL(location, currentUrl);
+    const nextHost = nextUrl.hostname.toLowerCase();
+    if (ALLOWED_HOSTS.has(nextHost)) return normalizeThreadsUrl(nextUrl.toString());
+
+    const isGoogleResolver =
+      nextHost === "www.google.com" && nextUrl.pathname === "/share.google";
+    if (!isGoogleResolver) break;
+    currentUrl = nextUrl;
+  }
+
+  throw new Error("Google’s shared link did not lead to a public Threads post.");
 }
 
 function decodeShortcode(shortcode: string) {
@@ -240,7 +278,7 @@ export async function GET(request: NextRequest) {
   let shortcode: string;
 
   try {
-    ({ sourceUrl, shortcode } = normalizeThreadsUrl(request.nextUrl.searchParams.get("url")));
+    ({ sourceUrl, shortcode } = await resolveSharedUrl(request.nextUrl.searchParams.get("url")));
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Invalid Threads link." },

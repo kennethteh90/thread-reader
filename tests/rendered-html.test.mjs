@@ -144,3 +144,76 @@ test("loads and filters an author's continuation chain from a descriptive share 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("extracts and resolves Google Discover's Source text into a Threads post", async () => {
+  const googlePayload = "Source: Threads\n https://share.google/znhzrpHXOTLTx2jea";
+  const canonicalUrl = "https://www.threads.com/@appleinsider/post/DcMAAxuoJjJ";
+  const upstreamRequests = [];
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async (request) => {
+    const url = new URL(String(request));
+    upstreamRequests.push(url.toString());
+
+    if (url.hostname === "share.google") {
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://www.google.com/share.google?q=znhzrpHXOTLTx2jea" },
+      });
+    }
+    if (url.hostname === "www.google.com") {
+      return new Response(null, {
+        status: 301,
+        headers: {
+          location:
+            "https://www.threads.com/@appleinsider/post/DcMAAxuoJjJ/apple-leaked-products/?shem=discover",
+        },
+      });
+    }
+    if (url.pathname !== "/graphql/query") {
+      return new Response(
+        '<html>["LSD",[],{"token":"lsd-token"}] "_js_ig_did":{"value":"device-id"}</html>',
+        { headers: { "set-cookie": "csrftoken=csrf-token; Path=/; Secure" } },
+      );
+    }
+
+    return Response.json({
+      data: {
+        data: {
+          edges: [
+            {
+              node: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: "google-root-id",
+                      code: "DcMAAxuoJjJ",
+                      caption: { text: "Resolved Google Discover post" },
+                      user: { username: "appleinsider", full_name: "AppleInsider" },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
+  };
+
+  try {
+    const response = await render(`/api/thread?url=${encodeURIComponent(googlePayload)}`);
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+
+    assert.equal(payload.sourceUrl, canonicalUrl);
+    assert.equal(payload.posts[0].text, "Resolved Google Discover post");
+    assert.deepEqual(upstreamRequests.slice(0, 3), [
+      "https://share.google/znhzrpHXOTLTx2jea",
+      "https://www.google.com/share.google?q=znhzrpHXOTLTx2jea",
+      canonicalUrl,
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
