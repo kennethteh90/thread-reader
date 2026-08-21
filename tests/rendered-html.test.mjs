@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function render(path = "/") {
@@ -23,6 +24,30 @@ test("server-renders the finished Thread Reader", async () => {
   assert.match(html, /Author continuations/);
   assert.doesNotMatch(html, /Official embed/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
+
+  const head = html.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? "";
+  assert.match(head, /<link rel="manifest" href="\/manifest\.json"/);
+  assert.match(head, /<meta name="theme-color" content="#f3efe4"/);
+});
+
+test("publishes an installable manifest with an Android share target", async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL("../public/manifest.json", import.meta.url), "utf8"),
+  );
+
+  assert.equal(manifest.name, "Thread Reader");
+  assert.equal(manifest.start_url, "/");
+  assert.equal(manifest.scope, "/");
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.icons.some((icon) => icon.sizes === "192x192"), true);
+  assert.equal(manifest.icons.some((icon) => icon.sizes === "512x512"), true);
+  assert.equal(manifest.icons.some((icon) => icon.purpose === "maskable"), true);
+  assert.deepEqual(manifest.share_target, {
+    action: "/",
+    method: "GET",
+    enctype: "application/x-www-form-urlencoded",
+    params: { title: "title", text: "text", url: "url" },
+  });
 });
 
 test("loads and filters an author's continuation chain from a descriptive share URL", async () => {
