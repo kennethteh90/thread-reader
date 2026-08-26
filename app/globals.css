@@ -90,6 +90,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .loading-state { font-size: 18px; }
 .loading-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 1px solid var(--ink); animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { transform: scale(1.6); } }
+.mode-status { display: flex; align-items: center; gap: 12px; margin-top: 28px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: rgba(255, 254, 249, .65); font-size: 13px; }
+.mode-status-warning { border-color: #9a7e42; color: #5f4c25; background: #fff8df; }
+.mode-status + .post-layout { padding-top: 20px; }
 .error-state { max-width: 700px; margin: auto; justify-content: flex-start; }
 .error-mark { flex: 0 0 auto; width: 46px; height: 46px; display: grid; place-items: center; border: 1px solid var(--ink); border-radius: 50%; background: var(--accent); font-weight: 800; font-size: 22px; }
 .error-state h2 { margin: 0 0 6px; letter-spacing: -.03em; }

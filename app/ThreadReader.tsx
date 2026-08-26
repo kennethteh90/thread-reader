@@ -150,17 +150,28 @@ export function ThreadReader() {
   const [phase, setPhase] = useState<ReaderPhase>("idle");
   const [thread, setThread] = useState<ThreadPayload | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
   const [mode, setMode] = useState<ReaderMode>("author");
+  const [refreshing, setRefreshing] = useState(false);
   const initialLoad = useRef(false);
 
-  const loadThread = useCallback(async (rawValue: string, selectedMode: ReaderMode = mode) => {
+  const loadThread = useCallback(async (
+    rawValue: string,
+    selectedMode: ReaderMode = mode,
+    preserveExisting = false,
+  ) => {
     const url = findReadableUrl(rawValue);
 
-    setInput(url);
-    setPhase("loading");
+    if (!preserveExisting) {
+      setInput(url);
+      setPhase("loading");
+      setThread(null);
+    } else {
+      setRefreshing(true);
+    }
     setError("");
-    setThread(null);
+    setNotice("");
     setCopied(false);
 
     try {
@@ -175,7 +186,9 @@ export function ThreadReader() {
 
       const loadedThread = { posts: payload.posts, sourceUrl: payload.sourceUrl };
       setThread(loadedThread);
+      setMode(selectedMode);
       setPhase("ready");
+      setRefreshing(false);
 
       const readerUrl = new URL(window.location.href);
       readerUrl.search = "";
@@ -184,8 +197,14 @@ export function ThreadReader() {
       window.history.replaceState({}, "", readerUrl);
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : undefined;
-      setError(friendlyError(message));
-      setPhase("error");
+      const friendlyMessage = friendlyError(message);
+      setRefreshing(false);
+      if (preserveExisting) {
+        setNotice(`${friendlyMessage} The previous view is still shown below.`);
+      } else {
+        setError(friendlyMessage);
+        setPhase("error");
+      }
     }
   }, [mode]);
 
@@ -213,8 +232,11 @@ export function ThreadReader() {
   }
 
   function changeMode(nextMode: ReaderMode) {
-    setMode(nextMode);
-    if (thread) void loadThread(thread.sourceUrl, nextMode);
+    if (thread) {
+      void loadThread(thread.sourceUrl, nextMode, true);
+    } else {
+      setMode(nextMode);
+    }
   }
 
   async function pasteFromClipboard() {
@@ -271,7 +293,7 @@ export function ThreadReader() {
               required
             />
             <button className="paste-button" type="button" onClick={pasteFromClipboard}>Paste</button>
-            <button className="read-button" type="submit" disabled={phase === "loading"}>
+            <button className="read-button" type="submit" disabled={phase === "loading" || refreshing}>
               {phase === "loading" ? "Opening…" : "Read thread"}
             </button>
           </div>
@@ -285,7 +307,7 @@ export function ThreadReader() {
                 value="author"
                 checked={mode === "author"}
                 onChange={() => changeMode("author")}
-                disabled={phase === "loading"}
+                disabled={phase === "loading" || refreshing}
               />
               Author only
             </label>
@@ -296,7 +318,7 @@ export function ThreadReader() {
                 value="all"
                 checked={mode === "all"}
                 onChange={() => changeMode("all")}
-                disabled={phase === "loading"}
+                disabled={phase === "loading" || refreshing}
               />
               Full conversation
             </label>
@@ -305,7 +327,7 @@ export function ThreadReader() {
         <p className="form-note">Author only by default · Public posts only</p>
       </section>
 
-      <section className="reader-section" aria-live="polite" aria-busy={phase === "loading"}>
+      <section className="reader-section" aria-live="polite" aria-busy={phase === "loading" || refreshing}>
         <div className="section-rule">
           <span>{phase === "ready" ? "Now reading" : "Reader"}</span>
           <span className="rule-line" />
@@ -337,30 +359,38 @@ export function ThreadReader() {
         )}
 
         {phase === "ready" && thread && (
-          <div className="post-layout">
-            <article className="post-frame">
-              <div className="frame-toolbar">
-                <span className="source-domain">{mode === "all" ? "Full conversation" : "Author only"} · {postCount} {postCount === 1 ? "post" : "posts"}</span>
-                <button type="button" onClick={copyReaderLink}>{copied ? "Copied" : "Copy reader link"}</button>
+          <>
+            {(refreshing || notice) && (
+              <div className={`mode-status ${notice ? "mode-status-warning" : ""}`} role="status">
+                {refreshing && <span className="loading-dot" aria-hidden="true" />}
+                <span>{refreshing ? "Switching conversation view…" : notice}</span>
               </div>
-              <div className="thread-stage">
-                {thread.posts.map((post, index) => (
-                  <ThreadPostCard key={post.id} post={post} index={index} total={postCount} />
-                ))}
-              </div>
-            </article>
+            )}
+            <div className="post-layout">
+              <article className="post-frame">
+                <div className="frame-toolbar">
+                  <span className="source-domain">{mode === "all" ? "Full conversation" : "Author only"} · {postCount} {postCount === 1 ? "post" : "posts"}</span>
+                  <button type="button" onClick={copyReaderLink}>{copied ? "Copied" : "Copy reader link"}</button>
+                </div>
+                <div className="thread-stage">
+                  {thread.posts.map((post, index) => (
+                    <ThreadPostCard key={post.id} post={post} index={index} total={postCount} />
+                  ))}
+                </div>
+              </article>
 
-            <aside className="reader-aside">
-              <span className="aside-number">{String(postCount).padStart(2, "0")}</span>
-              <h2>{mode === "all" ? "The full conversation." : "The author’s full chain."}</h2>
-              <p>
-                {mode === "all"
-                  ? "Public replies from everyone are shown in conversation order."
-                  : "Replies from the original author are shown in order. Switch to Full conversation to include everyone."}
-              </p>
-              <a href={thread.sourceUrl} target="_blank" rel="noreferrer">Open original <span aria-hidden="true">↗</span></a>
-            </aside>
-          </div>
+              <aside className="reader-aside">
+                <span className="aside-number">{String(postCount).padStart(2, "0")}</span>
+                <h2>{mode === "all" ? "The full conversation." : "The author’s full chain."}</h2>
+                <p>
+                  {mode === "all"
+                    ? "Public replies from everyone are shown in conversation order."
+                    : "Replies from the original author are shown in order. Switch to Full conversation to include everyone."}
+                </p>
+                <a href={thread.sourceUrl} target="_blank" rel="noreferrer">Open original <span aria-hidden="true">↗</span></a>
+              </aside>
+            </div>
+          </>
         )}
       </section>
 

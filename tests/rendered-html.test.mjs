@@ -175,6 +175,7 @@ test("extracts and resolves Google Discover's Source text into a Threads post", 
   const canonicalUrl = "https://www.threads.com/@appleinsider/post/DcMAAxuoJjJ";
   const upstreamRequests = [];
   const originalFetch = globalThis.fetch;
+  let graphqlAttempts = 0;
 
   globalThis.fetch = async (request) => {
     const url = new URL(String(request));
@@ -200,6 +201,11 @@ test("extracts and resolves Google Discover's Source text into a Threads post", 
         '<html>["LSD",[],{"token":"lsd-token"}] "_js_ig_did":{"value":"device-id"}</html>',
         { headers: { "set-cookie": "csrftoken=csrf-token; Path=/; Secure" } },
       );
+    }
+
+    graphqlAttempts += 1;
+    if (graphqlAttempts === 1) {
+      return new Response("Temporary upstream failure", { status: 503 });
     }
 
     return Response.json({
@@ -233,6 +239,7 @@ test("extracts and resolves Google Discover's Source text into a Threads post", 
 
     assert.equal(payload.sourceUrl, canonicalUrl);
     assert.equal(payload.posts[0].text, "Resolved Google Discover post");
+    assert.equal(graphqlAttempts, 2);
     assert.deepEqual(upstreamRequests.slice(0, 3), [
       "https://share.google/znhzrpHXOTLTx2jea",
       "https://www.google.com/share.google?q=znhzrpHXOTLTx2jea",

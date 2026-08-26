@@ -18,6 +18,7 @@ const THREADS_APP_ID = "238260118697367";
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+const UPSTREAM_ATTEMPTS = 3;
 
 const RELAY_FLAGS = [
   "BarcelonaHasPermalinkIndentation",
@@ -284,6 +285,10 @@ function collectPosts(payload: unknown, shortcode: string, includeAll: boolean) 
     .filter((post) => post.id && post.text);
 }
 
+function retryPause(attempt: number) {
+  return new Promise((resolve) => setTimeout(resolve, 125 * (attempt + 1)));
+}
+
 export async function GET(request: NextRequest) {
   let sourceUrl: string;
   let shortcode: string;
@@ -299,28 +304,47 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const pageResponse = await fetch(sourceUrl, {
-      headers: { Accept: "text/html", "User-Agent": DESKTOP_USER_AGENT },
-      redirect: "follow",
-      cache: "no-store",
-    });
+    let session: { csrf: string; lsd: string; igDid: string } | null = null;
+    let pageStatus = 0;
+    let pageFailure: unknown;
 
-    if (!pageResponse.ok) {
+    for (let attempt = 0; attempt < UPSTREAM_ATTEMPTS; attempt += 1) {
+      try {
+        const pageResponse = await fetch(sourceUrl, {
+          headers: { Accept: "text/html", "User-Agent": DESKTOP_USER_AGENT },
+          redirect: "follow",
+          cache: "no-store",
+        });
+        pageStatus = pageResponse.status;
+
+        if (pageResponse.ok) {
+          const csrf = extractCookie(pageResponse.headers, "csrftoken");
+          const html = await pageResponse.text();
+          const lsd = html.match(/\["LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? "";
+          const igDid = html.match(/"(?:_js_)?ig_did":\{"value":"([^"]+)"/)?.[1] ?? "";
+          if (csrf && lsd && igDid) {
+            session = { csrf, lsd, igDid };
+            break;
+          }
+          pageFailure = new Error("Missing anonymous Threads session");
+        }
+      } catch (caught) {
+        pageFailure = caught;
+      }
+
+      if (pageStatus === 404 || attempt === UPSTREAM_ATTEMPTS - 1) break;
+      await retryPause(attempt);
+    }
+
+    if (!session && pageStatus !== 200) {
       return NextResponse.json(
         { error: "This thread may be private, deleted, restricted, or temporarily unavailable." },
-        { status: pageResponse.status === 404 ? 404 : 502 },
+        { status: pageStatus === 404 ? 404 : 502 },
       );
     }
+    if (!session) throw pageFailure ?? new Error("Missing anonymous Threads session");
 
-    const csrf = extractCookie(pageResponse.headers, "csrftoken");
-    const html = await pageResponse.text();
-    const lsd = html.match(/\["LSD",\[\],\{"token":"([^"]+)"/)?.[1] ?? "";
-    const igDid = html.match(/"(?:_js_)?ig_did":\{"value":"([^"]+)"/)?.[1] ?? "";
-    if (!csrf || !lsd || !igDid) {
-      throw new Error(
-        `Missing anonymous Threads session (cookie: ${Boolean(csrf)}, lsd: ${Boolean(lsd)}, device: ${Boolean(igDid)})`,
-      );
-    }
+    const { csrf, lsd, igDid } = session;
 
     const form = new URLSearchParams({
       lsd,
@@ -329,26 +353,44 @@ export async function GET(request: NextRequest) {
       variables: JSON.stringify(relayVariables(decodeShortcode(shortcode), includeAll)),
       doc_id: GRAPHQL_DOCUMENT_ID,
     });
-    const graphqlResponse = await fetch("https://www.threads.com/graphql/query", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `csrftoken=${csrf}; ig_did=${igDid}`,
-        Origin: "https://www.threads.com",
-        Referer: sourceUrl,
-        "User-Agent": DESKTOP_USER_AGENT,
-        "X-ASBD-ID": "129477",
-        "X-CSRFToken": csrf,
-        "X-FB-LSD": lsd,
-        "X-IG-App-ID": THREADS_APP_ID,
-      },
-      body: form,
-      cache: "no-store",
-    });
+    let payload: unknown;
+    let conversationFailure: unknown;
+    for (let attempt = 0; attempt < UPSTREAM_ATTEMPTS; attempt += 1) {
+      try {
+        const graphqlResponse = await fetch("https://www.threads.com/graphql/query", {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            Cookie: `csrftoken=${csrf}; ig_did=${igDid}`,
+            Origin: "https://www.threads.com",
+            Referer: sourceUrl,
+            "User-Agent": DESKTOP_USER_AGENT,
+            "X-ASBD-ID": "129477",
+            "X-CSRFToken": csrf,
+            "X-FB-LSD": lsd,
+            "X-IG-App-ID": THREADS_APP_ID,
+          },
+          body: form,
+          cache: "no-store",
+        });
 
-    if (!graphqlResponse.ok) throw new Error("Threads conversation request failed");
-    const payload = await graphqlResponse.json();
+        if (graphqlResponse.ok) {
+          const candidate = await graphqlResponse.json();
+          if (isRecord(candidate) && isRecord(candidate.data) && isRecord(candidate.data.data)) {
+            payload = candidate;
+            break;
+          }
+        }
+        conversationFailure = new Error("Threads conversation request failed");
+      } catch (caught) {
+        conversationFailure = caught;
+      }
+
+      if (attempt < UPSTREAM_ATTEMPTS - 1) await retryPause(attempt);
+    }
+
+    if (!payload) throw conversationFailure ?? new Error("Threads conversation request failed");
     const posts = collectPosts(payload, shortcode, includeAll);
     if (!posts.length) {
       return NextResponse.json(
