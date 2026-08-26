@@ -1,10 +1,11 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- Threads media URLs are dynamic and short-lived. */
 
-import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 type ReaderPhase = "idle" | "loading" | "ready" | "error";
+type ReaderMode = "author" | "all";
 
 type ThreadPost = {
   id: string;
@@ -29,7 +30,7 @@ type ThreadPost = {
 type ThreadPayload = { sourceUrl: string; posts: ThreadPost[] };
 
 const READABLE_URL_PATTERN =
-  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<]+/i;
+  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<>\]]+/i;
 const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
 
 function findReadableUrl(value: string) {
@@ -150,9 +151,10 @@ export function ThreadReader() {
   const [thread, setThread] = useState<ThreadPayload | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [mode, setMode] = useState<ReaderMode>("author");
   const initialLoad = useRef(false);
 
-  async function loadThread(rawValue: string) {
+  const loadThread = useCallback(async (rawValue: string, selectedMode: ReaderMode = mode) => {
     const url = findReadableUrl(rawValue);
 
     setInput(url);
@@ -162,7 +164,9 @@ export function ThreadReader() {
     setCopied(false);
 
     try {
-      const response = await fetch(`/api/thread?url=${encodeURIComponent(url)}`);
+      const params = new URLSearchParams({ url });
+      if (selectedMode === "all") params.set("mode", "all");
+      const response = await fetch(`/api/thread?${params}`);
       const payload = (await response.json()) as Partial<ThreadPayload> & { error?: string };
 
       if (!response.ok || !payload.posts?.length || !payload.sourceUrl) {
@@ -176,23 +180,26 @@ export function ThreadReader() {
       const readerUrl = new URL(window.location.href);
       readerUrl.search = "";
       readerUrl.searchParams.set("url", loadedThread.sourceUrl);
+      if (selectedMode === "all") readerUrl.searchParams.set("view", "all");
       window.history.replaceState({}, "", readerUrl);
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : undefined;
       setError(friendlyError(message));
       setPhase("error");
     }
-  }
+  }, [mode]);
 
   useEffect(() => {
     if (initialLoad.current) return;
     initialLoad.current = true;
     const search = new URLSearchParams(window.location.search);
+    const initialMode: ReaderMode = search.get("view") === "all" ? "all" : "author";
+    setMode(initialMode);
     const sharedValue = [search.get("url"), search.get("text"), search.get("title")]
       .filter(Boolean)
       .join(" ");
-    if (sharedValue) window.setTimeout(() => void loadThread(sharedValue), 0);
-  }, []);
+    if (sharedValue) window.setTimeout(() => void loadThread(sharedValue, initialMode), 0);
+  }, [loadThread]);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -203,6 +210,11 @@ export function ThreadReader() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void loadThread(input);
+  }
+
+  function changeMode(nextMode: ReaderMode) {
+    setMode(nextMode);
+    if (thread) void loadThread(thread.sourceUrl, nextMode);
   }
 
   async function pasteFromClipboard() {
@@ -232,14 +244,15 @@ export function ThreadReader() {
           <span className="brand-mark" aria-hidden="true">@</span>
           <span>Thread Reader</span>
         </Link>
-        <span className="privacy-note"><span aria-hidden="true" /> Nothing saved</span>
+        <nav className="topnav" aria-label="Main navigation">
+          <Link href="/about">Why this site?</Link>
+        </nav>
       </header>
 
       <section className="hero" aria-labelledby="reader-title">
-        <p className="eyebrow">The whole author thread, minus the popup</p>
-        <h1 id="reader-title">Read the thread.<br />Skip the app.</h1>
+        <h1 id="reader-title">Read a Threads conversation</h1>
         <p className="lede">
-          Paste a public Threads link to read the post and every continuation from its author—without an install prompt or account.
+          Paste a public Threads link or Google Discover share link.
         </p>
 
         <form className="reader-form" onSubmit={submit}>
@@ -249,10 +262,10 @@ export function ThreadReader() {
             <input
               id="threads-url"
               name="url"
-              type="url"
+              type="text"
               inputMode="url"
               autoComplete="url"
-              placeholder="https://www.threads.com/@…/post/…"
+              placeholder="Paste a Threads or share.google link"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               required
@@ -262,13 +275,34 @@ export function ThreadReader() {
               {phase === "loading" ? "Opening…" : "Read thread"}
             </button>
           </div>
-        </form>
 
-        <div className="trust-row" aria-label="Reader details">
-          <span>Public posts only</span>
-          <span>Author continuations</span>
-          <span>No login</span>
-        </div>
+          <fieldset className="reader-mode">
+            <legend>Show replies from</legend>
+            <label className={mode === "author" ? "selected" : ""}>
+              <input
+                type="radio"
+                name="mode"
+                value="author"
+                checked={mode === "author"}
+                onChange={() => changeMode("author")}
+                disabled={phase === "loading"}
+              />
+              Author only
+            </label>
+            <label className={mode === "all" ? "selected" : ""}>
+              <input
+                type="radio"
+                name="mode"
+                value="all"
+                checked={mode === "all"}
+                onChange={() => changeMode("all")}
+                disabled={phase === "loading"}
+              />
+              Full conversation
+            </label>
+          </fieldset>
+        </form>
+        <p className="form-note">Author only by default · Public posts only</p>
       </section>
 
       <section className="reader-section" aria-live="polite" aria-busy={phase === "loading"}>
@@ -279,25 +313,16 @@ export function ThreadReader() {
         </div>
 
         {phase === "idle" && (
-          <div className="empty-state">
-            <div className="empty-card" aria-hidden="true">
-              <div className="empty-avatar">@</div>
-              <div className="empty-lines">
-                <span /><span /><span /><span />
-              </div>
-            </div>
-            <div>
-              <p className="empty-kicker">One link. The full chain.</p>
-              <h2>Your reading space is clear.</h2>
-              <p>Paste a link above and the root post plus the author’s continuation replies will appear here.</p>
-            </div>
+          <div className="empty-state compact-empty">
+            <span className="empty-mark" aria-hidden="true">@</span>
+            <p>Paste or share a link above. The readable conversation will appear here.</p>
           </div>
         )}
 
         {phase === "loading" && (
           <div className="loading-state" role="status">
             <span className="loading-dot" aria-hidden="true" />
-            <span>Fetching the author’s public thread…</span>
+            <span>Fetching the public conversation…</span>
           </div>
         )}
 
@@ -315,7 +340,7 @@ export function ThreadReader() {
           <div className="post-layout">
             <article className="post-frame">
               <div className="frame-toolbar">
-                <span className="source-domain">Full author thread · {postCount} {postCount === 1 ? "post" : "posts"}</span>
+                <span className="source-domain">{mode === "all" ? "Full conversation" : "Author only"} · {postCount} {postCount === 1 ? "post" : "posts"}</span>
                 <button type="button" onClick={copyReaderLink}>{copied ? "Copied" : "Copy reader link"}</button>
               </div>
               <div className="thread-stage">
@@ -327,8 +352,12 @@ export function ThreadReader() {
 
             <aside className="reader-aside">
               <span className="aside-number">{String(postCount).padStart(2, "0")}</span>
-              <h2>The author’s full chain.</h2>
-              <p>Replies from the original author are shown in order. Unrelated replies and Threads’ app-install screen stay out of the way.</p>
+              <h2>{mode === "all" ? "The full conversation." : "The author’s full chain."}</h2>
+              <p>
+                {mode === "all"
+                  ? "Public replies from everyone are shown in conversation order."
+                  : "Replies from the original author are shown in order. Switch to Full conversation to include everyone."}
+              </p>
               <a href={thread.sourceUrl} target="_blank" rel="noreferrer">Open original <span aria-hidden="true">↗</span></a>
             </aside>
           </div>
@@ -337,7 +366,7 @@ export function ThreadReader() {
 
       <footer className="site-footer">
         <span>Thread Reader</span>
-        <span>Independent utility · Not affiliated with Meta</span>
+        <Link href="/about">Why this site?</Link>
       </footer>
     </main>
   );

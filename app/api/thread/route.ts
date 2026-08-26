@@ -7,13 +7,13 @@ const ALLOWED_HOSTS = new Set([
   "www.threads.net",
 ]);
 const THREADS_OR_GOOGLE_SHARE_URL =
-  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<]+/i;
+  /https?:\/\/(?:(?:www\.)?threads\.(?:com|net)|share\.google)\/[^\s<>\]]+/i;
 
 const USERNAME = /^@[A-Za-z0-9._]+$/;
 const SHORTCODE = /^[A-Za-z0-9_-]+$/;
 const SHORTCODE_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const GRAPHQL_DOCUMENT_ID = "27583397417998841";
+const GRAPHQL_DOCUMENT_ID = "27618231264545766";
 const THREADS_APP_ID = "238260118697367";
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
@@ -26,6 +26,7 @@ const RELAY_FLAGS = [
   "BarcelonaHasPodcastV2Consumption",
   "BarcelonaHasPodcastV2Production",
   "BarcelonaHasCommunityPermalinkPivots",
+  "BarcelonaHasInsightsV2M2",
   "BarcelonaHasDearAlgoConsumption",
   "BarcelonaHasEventBadge",
   "BarcelonaGenAIRepliesEnabled",
@@ -177,8 +178,13 @@ function extractCookie(headers: Headers, name: string) {
   return combined.match(new RegExp(`(?:^|[,;]\\s*)${name}=([^;,\\s]+)`))?.[1] ?? "";
 }
 
-function relayVariables(postID: string) {
-  const variables: Record<string, string | number | boolean> = { postID, first: 50 };
+function relayVariables(postID: string, includeAll: boolean) {
+  const variables: Record<string, string | number | boolean> = {
+    postID,
+    first: 50,
+    filter_type: "all",
+    sort_order: includeAll ? "RECENT" : "TOP",
+  };
   for (const flag of RELAY_FLAGS) {
     variables[`__relay_internal__pv__${flag}relayprovider`] = false;
   }
@@ -245,7 +251,7 @@ function normalizePost(raw: UnknownRecord) {
   };
 }
 
-function collectPosts(payload: unknown, shortcode: string) {
+function collectPosts(payload: unknown, shortcode: string, includeAll: boolean) {
   if (!isRecord(payload) || !isRecord(payload.data) || !isRecord(payload.data.data)) return [];
   const edges = payload.data.data.edges;
   if (!Array.isArray(edges)) return [];
@@ -267,8 +273,13 @@ function collectPosts(payload: unknown, shortcode: string) {
   const author = text(root.user.username, 100).toLowerCase();
   if (!author) return [];
 
-  return unique
-    .filter((post) => isRecord(post.user) && text(post.user.username, 100).toLowerCase() === author)
+  const ordered = [root, ...unique.filter((post) => post !== root)];
+  return ordered
+    .filter(
+      (post) =>
+        includeAll ||
+        (isRecord(post.user) && text(post.user.username, 100).toLowerCase() === author),
+    )
     .map(normalizePost)
     .filter((post) => post.id && post.text);
 }
@@ -276,6 +287,7 @@ function collectPosts(payload: unknown, shortcode: string) {
 export async function GET(request: NextRequest) {
   let sourceUrl: string;
   let shortcode: string;
+  const includeAll = request.nextUrl.searchParams.get("mode") === "all";
 
   try {
     ({ sourceUrl, shortcode } = await resolveSharedUrl(request.nextUrl.searchParams.get("url")));
@@ -314,7 +326,7 @@ export async function GET(request: NextRequest) {
       lsd,
       fb_api_caller_class: "RelayModern",
       fb_api_req_friendly_name: "BarcelonaPostPageDirectQuery",
-      variables: JSON.stringify(relayVariables(decodeShortcode(shortcode))),
+      variables: JSON.stringify(relayVariables(decodeShortcode(shortcode), includeAll)),
       doc_id: GRAPHQL_DOCUMENT_ID,
     });
     const graphqlResponse = await fetch("https://www.threads.com/graphql/query", {
@@ -337,7 +349,7 @@ export async function GET(request: NextRequest) {
 
     if (!graphqlResponse.ok) throw new Error("Threads conversation request failed");
     const payload = await graphqlResponse.json();
-    const posts = collectPosts(payload, shortcode);
+    const posts = collectPosts(payload, shortcode, includeAll);
     if (!posts.length) {
       return NextResponse.json(
         { error: "No public posts were found in this thread." },

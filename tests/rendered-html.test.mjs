@@ -19,15 +19,26 @@ test("server-renders the finished Thread Reader", async () => {
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /Thread Reader/);
-  assert.match(html, /Read the thread/);
-  assert.match(html, /Skip the app/);
-  assert.match(html, /Author continuations/);
+  assert.match(html, /Read a Threads conversation/);
+  assert.match(html, /Author only/);
+  assert.match(html, /Full conversation/);
+  assert.match(html, /Why this site\?/);
+  assert.doesNotMatch(html, /The whole author thread, minus the popup/);
   assert.doesNotMatch(html, /Official embed/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Your site is taking shape/i);
 
   const head = html.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? "";
   assert.match(head, /<link rel="manifest" href="\/manifest\.json"/);
   assert.match(head, /<meta name="theme-color" content="#f3efe4"/);
+});
+
+test("moves the explanatory content to the About page", async () => {
+  const response = await render("/about");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Threads is useful/);
+  assert.match(html, /Nothing saved/);
+  assert.match(html, /not affiliated with Meta or Threads/);
 });
 
 test("publishes an installable manifest with an Android share target", async () => {
@@ -62,9 +73,9 @@ test("publishes an installable manifest with an Android share target", async () 
   });
 });
 
-test("loads and filters an author's continuation chain from a descriptive share URL", async () => {
+test("accepts a bare Threads URL and supports author-only or full conversation views", async () => {
   const sharedUrl =
-    "https://www.threads.com/@githubprojects/post/DcI067um2pb/developers-have-starred-these-open-source-projects-more-than-times-from/?hpir=1&http_ref=tracking";
+    "https://www.threads.com/@sung.kim.mw/post/Dcc8neNFfZV/grok-bot-just-like-claude-team-the-cursor-team-also-shipped-grok-bot-with/?shem=discover&hpir=1&http_ref=tracking.";
   const upstreamRequests = [];
   const originalFetch = globalThis.fetch;
 
@@ -89,10 +100,10 @@ test("loads and filters an author's continuation chain from a descriptive share 
                   {
                     post: {
                       pk: "root-id",
-                      code: "DcI067um2pb",
+                      code: "Dcc8neNFfZV",
                       caption: { text: "Root post" },
                       taken_at: 1700000000,
-                      user: { username: "githubprojects", full_name: "Github Projects" },
+                      user: { username: "sung.kim.mw", full_name: "Sung Kim" },
                     },
                   },
                 ],
@@ -106,7 +117,7 @@ test("loads and filters an author's continuation chain from a descriptive share 
                       pk: "reply-id",
                       code: "reply-code",
                       caption: { text: "Author continuation" },
-                      user: { username: "githubprojects", full_name: "Github Projects" },
+                      user: { username: "sung.kim.mw", full_name: "Sung Kim" },
                     },
                   },
                   {
@@ -130,7 +141,7 @@ test("loads and filters an author's continuation chain from a descriptive share 
     const response = await render(`/api/thread?url=${encodeURIComponent(sharedUrl)}`);
     assert.equal(response.status, 200);
     const payload = await response.json();
-    const canonicalUrl = "https://www.threads.com/@githubprojects/post/DcI067um2pb";
+    const canonicalUrl = "https://www.threads.com/@sung.kim.mw/post/Dcc8neNFfZV";
 
     assert.equal(payload.sourceUrl, canonicalUrl);
     assert.equal(upstreamRequests[0].url.toString(), canonicalUrl);
@@ -139,7 +150,21 @@ test("loads and filters an author's continuation chain from a descriptive share 
 
     const body = new URLSearchParams(upstreamRequests[1].init.body);
     assert.equal(body.get("fb_api_req_friendly_name"), "BarcelonaPostPageDirectQuery");
-    assert.equal(JSON.parse(body.get("variables")).postID, "3965652220180654683");
+    assert.equal(JSON.parse(body.get("variables")).postID, "3971315566715991637");
+    assert.equal(JSON.parse(body.get("variables")).sort_order, "TOP");
+
+    const fullResponse = await render(
+      `/api/thread?url=${encodeURIComponent(sharedUrl)}&mode=all`,
+    );
+    assert.equal(fullResponse.status, 200);
+    const fullPayload = await fullResponse.json();
+    assert.deepEqual(fullPayload.posts.map((post) => post.text), [
+      "Root post",
+      "Author continuation",
+      "Someone else's reply",
+    ]);
+    const fullBody = new URLSearchParams(upstreamRequests[3].init.body);
+    assert.equal(JSON.parse(fullBody.get("variables")).sort_order, "RECENT");
   } finally {
     globalThis.fetch = originalFetch;
   }
