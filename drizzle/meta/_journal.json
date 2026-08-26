@@ -1,5 +1,13 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1787723051168,
+      "tag": "0000_solid_dracula",
+      "breakpoints": true
+    }
+  ]
 }

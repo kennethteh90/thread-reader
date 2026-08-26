@@ -42,6 +42,7 @@ function friendlyError(message?: string) {
   if (message?.includes("private") || message?.includes("public posts")) return message;
   if (message?.includes("Google")) return message;
   if (message?.includes("Threads changed")) return message;
+  if (message?.includes("Too many")) return message;
   return "That thread could not be loaded. Check that it is public and try again.";
 }
 

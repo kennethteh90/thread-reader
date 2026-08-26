@@ -2,14 +2,44 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render(path = "/") {
+class MockRateLimitDatabase {
+  buckets = new Map();
+
+  prepare(sql) {
+    return {
+      bind: (...values) => ({
+        first: async () => {
+          if (!sql.includes("INSERT INTO rate_limits")) return null;
+          const [bucket] = values;
+          const count = (this.buckets.get(bucket) ?? 0) + 1;
+          this.buckets.set(bucket, count);
+          return { request_count: count };
+        },
+        run: async () => ({ success: true }),
+      }),
+    };
+  }
+}
+
+function testEnv(database = new MockRateLimitDatabase()) {
+  return {
+    ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
+    DB: database,
+    RATE_LIMIT_HMAC_KEY: "test-only-hmac-key-that-is-at-least-32-characters",
+  };
+}
+
+async function render(path = "/", options = {}) {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
+  const headers = new Headers(options.headers);
+  headers.set("accept", headers.get("accept") ?? "text/html");
+  headers.set("cf-connecting-ip", headers.get("cf-connecting-ip") ?? "203.0.113.10");
 
   return worker.fetch(
-    new Request(`http://localhost${path}`, { headers: { accept: "text/html" } }),
-    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    new Request(`http://localhost${path}`, { headers, method: options.method }),
+    options.env ?? testEnv(),
     { waitUntil() {}, passThroughOnException() {} },
   );
 }
@@ -30,6 +60,9 @@ test("server-renders the finished Thread Reader", async () => {
   const head = html.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? "";
   assert.match(head, /<link rel="manifest" href="\/manifest\.json"/);
   assert.match(head, /<meta name="theme-color" content="#f3efe4"/);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
 });
 
 test("moves the explanatory content to the About page", async () => {
@@ -248,4 +281,70 @@ test("extracts and resolves Google Discover's Source text into a Threads post", 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("rejects ambiguous, insecure, credentialed, and oversized input before fetching", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response("unexpected");
+  };
+
+  try {
+    const cases = [
+      "/api/thread?url=http%3A%2F%2Fwww.threads.com%2F%40user%2Fpost%2Fabc",
+      "/api/thread?url=https%3A%2F%2Fuser%3Apassword%40www.threads.com%2F%40user%2Fpost%2Fabc",
+      "/api/thread?url=https%3A%2F%2Fwww.threads.com%3A444%2F%40user%2Fpost%2Fabc",
+      "/api/thread?url=https%3A%2F%2Fwww.threads.com%2F%40user%2Fpost%2Fabc&url=https%3A%2F%2Fwww.threads.com%2F%40user%2Fpost%2Fdef",
+      "/api/thread?url=https%3A%2F%2Fwww.threads.com%2F%40user%2Fpost%2Fabc&mode=everything",
+    ];
+
+    for (const path of cases) {
+      const response = await render(path);
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+
+    const oversized = await render(`/api/thread?url=${"x".repeat(9_000)}`);
+    assert.equal(oversized.status, 414);
+    assert.equal(fetchCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("bounds upstream responses instead of buffering them without a limit", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response("too large", { headers: { "content-length": String(2 * 1_024 * 1_024 + 1) } });
+
+  try {
+    const response = await render(
+      "/api/thread?url=https%3A%2F%2Fwww.threads.com%2F%40user%2Fpost%2Fabc",
+    );
+    assert.equal(response.status, 502);
+    const payload = await response.json();
+    assert.match(payload.error, /Threads changed or did not respond/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("rate limits an IP without storing its raw address", async () => {
+  const database = new MockRateLimitDatabase();
+  const env = testEnv(database);
+
+  for (let requestNumber = 1; requestNumber <= 20; requestNumber += 1) {
+    const response = await render("/api/thread?url=not-a-link", { env });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("ratelimit-limit"), "20");
+    assert.equal(response.headers.get("ratelimit-remaining"), String(20 - requestNumber));
+  }
+
+  const limited = await render("/api/thread?url=not-a-link", { env });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("ratelimit-remaining"), "0");
+  assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+  assert.equal([...database.buckets.keys()].some((key) => key.includes("203.0.113.10")), false);
 });
