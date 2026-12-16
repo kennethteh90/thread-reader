@@ -197,7 +197,7 @@ test("accepts a bare Threads URL and supports author-only or full conversation v
       "Someone else's reply",
     ]);
     const fullBody = new URLSearchParams(upstreamRequests[3].init.body);
-    assert.equal(JSON.parse(fullBody.get("variables")).sort_order, "RECENT");
+    assert.deepEqual(JSON.parse(fullBody.get("variables")), JSON.parse(body.get("variables")));
   } finally {
     globalThis.fetch = originalFetch;
   }

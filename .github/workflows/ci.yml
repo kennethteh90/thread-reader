@@ -1,4 +1,4 @@
-name: CI
+name: CI and Cloudflare deploy
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
@@ -25,8 +25,50 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22.13.0
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run verify
       - run: npm audit --audit-level=high
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://thread-reader.kennethteh90.workers.dev/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Apply D1 migrations and deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::Configure the Cloudflare account ID and API token in the production environment."
+            exit 1
+          fi
+          npx --no-install wrangler d1 migrations apply DB --remote --config wrangler.jsonc
+          npx --no-install wrangler deploy
+      - name: Smoke-test the live API
+        run: |
+          node --input-type=module <<'JS'
+          const response = await fetch(
+            "https://thread-reader.kennethteh90.workers.dev/api/thread?url=invalid",
+            { signal: AbortSignal.timeout(15000) },
+          );
+          if (response.status !== 400 || response.headers.get("ratelimit-limit") !== "20") {
+            throw new Error(`Unexpected production API response: HTTP ${response.status}`);
+          }
+          await response.body?.cancel();
+          JS

@@ -36,12 +36,12 @@ export default function RootLayout({
         <meta property="og:title" content="Thread Reader" />
         <meta property="og:description" content="Read the full author thread. Skip the app popup." />
         <meta property="og:type" content="website" />
-        <meta property="og:url" content="https://thread-reader-kt.raja73.chatgpt.site" />
-        <meta property="og:image" content="https://thread-reader-kt.raja73.chatgpt.site/og.png" />
+        <meta property="og:url" content="https://thread-reader.kennethteh90.workers.dev/" />
+        <meta property="og:image" content="https://thread-reader.kennethteh90.workers.dev/og.png" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content="Thread Reader" />
         <meta name="twitter:description" content="Read the full author thread. Skip the app popup." />
-        <meta name="twitter:image" content="https://thread-reader-kt.raja73.chatgpt.site/og.png" />
+        <meta name="twitter:image" content="https://thread-reader.kennethteh90.workers.dev/og.png" />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         {children}

@@ -217,12 +217,14 @@ function extractCookie(headers: Headers, name: string) {
   return combined.match(new RegExp(`(?:^|[,;]\\s*)${name}=([^;,\\s]+)`))?.[1] ?? "";
 }
 
-function relayVariables(postID: string, includeAll: boolean) {
+function relayVariables(postID: string) {
   const variables: Record<string, string | number | boolean> = {
     postID,
     first: 50,
     filter_type: "all",
-    sort_order: includeAll ? "RECENT" : "TOP",
+    // Use the same upstream conversation for both views. RECENT can omit
+    // replies that Threads returns in TOP, including the author's continuation.
+    sort_order: "TOP",
   };
   for (const flag of RELAY_FLAGS) {
     variables[`__relay_internal__pv__${flag}relayprovider`] = false;
@@ -366,7 +368,7 @@ function json(
   return NextResponse.json(body, {
     status,
     headers: {
-      "Cache-Control": status >= 400 ? "no-store" : "public, max-age=60, s-maxage=300",
+      "Cache-Control": "no-store",
       ...(decision ? rateLimitHeaders(decision) : {}),
       ...headers,
     },
@@ -470,7 +472,7 @@ export async function GET(request: NextRequest) {
       lsd,
       fb_api_caller_class: "RelayModern",
       fb_api_req_friendly_name: "BarcelonaPostPageDirectQuery",
-      variables: JSON.stringify(relayVariables(decodeShortcode(shortcode), includeAll)),
+      variables: JSON.stringify(relayVariables(decodeShortcode(shortcode))),
       doc_id: GRAPHQL_DOCUMENT_ID,
     });
     let payload: unknown;

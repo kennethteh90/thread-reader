@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "thread-reader",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "binding": "ASSETS" },
+  "secrets": { "required": ["RATE_LIMIT_HMAC_KEY"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "thread-reader-rate-limits",
+      "database_id": "d8654aae-9ef5-4bfc-af26-89a8243dfeaa",
+      "migrations_dir": "./drizzle"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false }
+  }
+}

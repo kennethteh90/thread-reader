@@ -12,7 +12,7 @@ const trackedFiles = execFileSync(
   .filter(Boolean);
 
 const forbiddenFiles = trackedFiles.filter(
-  (file) => /(^|\/)\.env(?:\.|$)/.test(file) || /\.(?:pem|key|p12|pfx)$/i.test(file),
+  (file) => /(^|\/)(?:\.env|\.dev\.vars)(?:\.|$)/.test(file) || /\.(?:pem|key|p12|pfx)$/i.test(file),
 );
 
 const signatures = [
@@ -21,6 +21,7 @@ const signatures = [
   ["OpenAI-style secret", /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b/],
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
   ["Slack token", /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/],
+  ["Cloudflare account token", /\bcfat_[A-Za-z0-9_-]{20,}\b/],
 ];
 
 const findings = forbiddenFiles.map((file) => `${file}: sensitive file type is tracked`);
