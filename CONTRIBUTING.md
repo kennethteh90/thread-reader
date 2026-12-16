@@ -3,7 +3,7 @@
 Thanks for helping improve Thread Reader.
 
 1. Create a focused branch from `main`.
-2. Install with `npm ci` using Node.js 22.13 or newer.
+2. Install with `npm ci` using Node.js 24.4 or newer.
 3. Make the smallest coherent change and add or update tests.
 4. Run `npm run verify` and `npm audit --audit-level=high`.
 5. Open a pull request explaining the behavior change, risk, and validation performed.

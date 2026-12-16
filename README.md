@@ -20,7 +20,7 @@ D1 provides a fixed-window rate limiter. Each Cloudflare client IP is HMAC-SHA-2
 
 ## Local development
 
-Requirements: Node.js 22.13 or newer.
+Requirements: Node.js 24.4 or newer.
 
 ```bash
 npm ci

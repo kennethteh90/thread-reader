@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import test from "node:test";
+
+// Vinext imports Workers tracing in its production entry. Node tests supply
+// request bindings explicitly and do not have the Workers tracing runtime.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "cloudflare:workers") {
+      return { shortCircuit: true, url: "data:text/javascript,export const tracing = undefined;" };
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 class MockRateLimitDatabase {
   buckets = new Map();
