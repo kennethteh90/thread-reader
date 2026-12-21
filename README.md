@@ -1,22 +1,35 @@
 # Thread Reader
 
-A small, installable web app for reading public Threads conversations on mobile without the app-install interruption. Paste a Threads URL—or share a Google Discover `share.google` link—and choose between the author’s continuation posts and the full public conversation.
+A small, installable web app for reading public Threads conversations on mobile without the app-install interruption. Paste a Threads URL, or share a Google Discover `share.google` link, and choose between the author’s continuation posts and the full public conversation.
 
-Live site: [thread-reader.kennethteh90.workers.dev](https://thread-reader.kennethteh90.workers.dev/)
+**Live site:** [thread-reader.kennethteh90.workers.dev](https://thread-reader.kennethteh90.workers.dev/)
+
+[![CI](https://github.com/kennethteh90/thread-reader/actions/workflows/ci.yml/badge.svg)](https://github.com/kennethteh90/thread-reader/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/kennethteh90/thread-reader/actions/workflows/codeql.yml/badge.svg)](https://github.com/kennethteh90/thread-reader/actions/workflows/codeql.yml)
+
+![Thread Reader on mobile](public/screenshot-mobile.jpg)
 
 ## What it does
 
-- accepts canonical and descriptive `threads.com` / `threads.net` post URLs
-- resolves the `Source: Threads` + `share.google` format produced by Google Discover
-- displays author-only continuations by default, with a full-conversation option
-- installs as a PWA and registers as an Android share target
-- reads public content only; there is no account, cookie jar, or stored reading history
+- Accepts canonical and descriptive `threads.com` / `threads.net` post URLs
+- Resolves the `Source: Threads` + `share.google` format produced by Google Discover
+- Displays author-only continuations by default, with a full-conversation option
+- Installs as a PWA and registers as an Android share target
+- Reads public content only. There is no account, cookie jar, or stored reading history
 
 ## Runtime architecture
 
 The app is built with React, Vinext, Vite, and Cloudflare Workers. The server route requests the public Threads page to establish an anonymous session, then uses Threads’ public web conversation request. Because that upstream interface is undocumented, it can change without notice.
 
 D1 provides a fixed-window rate limiter. Each Cloudflare client IP is HMAC-SHA-256 hashed before storage; raw IP addresses are never written to the database. The default policy is 20 API requests per 60 seconds per IP.
+
+| Path | Purpose |
+| --- | --- |
+| `app/` | Reader UI and server routes |
+| `lib/` | URL allowlists, parsing, rate-limit helpers |
+| `worker/` | Cloudflare Worker entry and security headers |
+| `drizzle/` | D1 migrations for the rate limiter |
+| `tests/` | Production-bundle integration tests |
 
 ## Local development
 
@@ -29,8 +42,6 @@ npm run dev
 ```
 
 In development only, the rate limiter uses a local-only fallback HMAC key. Production fails closed if `RATE_LIMIT_HMAC_KEY` or the D1 `DB` binding is missing.
-
-Useful commands:
 
 ```bash
 npm run lint
@@ -46,7 +57,7 @@ npm run verify
 
 [`wrangler.jsonc`](wrangler.jsonc) configures the Cloudflare Worker and its D1 binding. For a new Cloudflare account, create a D1 database and substitute its ID and name in the config before applying migrations. Set `RATE_LIMIT_HMAC_KEY` as a Worker secret with Wrangler using a random value of at least 32 bytes. Keep the value out of source control.
 
-For an existing deployment with the secret configured, build and deploy with:
+For an existing deployment with the secret configured:
 
 ```bash
 npm run verify
@@ -77,13 +88,15 @@ This project intentionally does not proxy arbitrary URLs. It accepts HTTPS post 
 
 ## Limitations
 
-- private, deleted, age-restricted, region-restricted, or login-only posts cannot be read
+- Private, deleted, age-restricted, region-restricted, or login-only posts cannot be read
 - Threads may change its web response shape or block anonymous requests
-- the full-conversation result is limited to what Threads returns to its public web client
-- fixed-window IP limiting may group users who share the same NAT or mobile carrier address
+- The full-conversation result is limited to what Threads returns to its public web client
+- Fixed-window IP limiting may group users who share the same NAT or mobile carrier address
 
 This project is not affiliated with, endorsed by, or sponsored by Meta or Threads. Use it in accordance with applicable terms and laws.
 
 ## License
 
 [MIT](LICENSE)
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
